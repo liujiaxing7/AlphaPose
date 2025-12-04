@@ -309,6 +309,22 @@ class DetectionLoader:
             p.start()
         return self
 
+    def getLabels(self, im_name, orig_img):
+        label_name = im_name.replace("JPEGImages", "labels").rsplit('.', 1)[0] + '.txt'
+        img_h, img_w = orig_img.shape[:2]
+        boxes = []
+
+        with open(label_name, 'r') as f:
+            for line in f:
+                cls, x, y, w, h = map(float, line.split())
+                x1 = (x - w / 2) * img_w
+                y1 = (y - h / 2) * img_h
+                x2 = (x + w / 2) * img_w
+                y2 = (y + h / 2) * img_h
+                boxes.append([cls, x1, y1, x2, y2])
+
+        return torch.tensor(boxes, dtype=torch.float32)
+
     def update(self):
         # keep looping the whole dataset
         for i in range(self.num_batches):
@@ -317,48 +333,64 @@ class DetectionLoader:
                 self.Q.put((None, None, None, None, None, None, None))
                 return
 
-            with torch.no_grad():
-                # Human Detection
-                img = img.cuda()
-                prediction = self.det_model(img, CUDA=True)
-                # NMS process
-                dets = dynamic_write_results(prediction, opt.confidence,
-                                    opt.num_classes, nms=True, nms_conf=opt.nms_thesh)
-                if isinstance(dets, int) or dets.shape[0] == 0:
-                    for k in range(len(orig_img)):
-                        if self.Q.full():
-                            time.sleep(2)
-                        self.Q.put((orig_img[k], im_name[k], None, None, None, None, None))
-                    continue
-                dets = dets.cpu()
-                im_dim_list = torch.index_select(im_dim_list,0, dets[:, 0].long())
-                scaling_factor = torch.min(self.det_inp_dim / im_dim_list, 1)[0].view(-1, 1)
-
-                # coordinate transfer
-                dets[:, [1, 3]] -= (self.det_inp_dim - scaling_factor * im_dim_list[:, 0].view(-1, 1)) / 2
-                dets[:, [2, 4]] -= (self.det_inp_dim - scaling_factor * im_dim_list[:, 1].view(-1, 1)) / 2
-
-                
-                dets[:, 1:5] /= scaling_factor
-                for j in range(dets.shape[0]):
-                    dets[j, [1, 3]] = torch.clamp(dets[j, [1, 3]], 0.0, im_dim_list[j, 0])
-                    dets[j, [2, 4]] = torch.clamp(dets[j, [2, 4]], 0.0, im_dim_list[j, 1])
-                boxes = dets[:, 1:5]
-                scores = dets[:, 5:6]
+            # with torch.no_grad():
+            #     # Human Detection
+            #     img = img.cuda()
+            #     prediction = self.det_model(img, CUDA=True)
+            #     # NMS process
+            #     dets = dynamic_write_results(prediction, opt.confidence,
+            #                         opt.num_classes, nms=True, nms_conf=opt.nms_thesh)
+            #     if isinstance(dets, int) or dets.shape[0] == 0:
+            #         for k in range(len(orig_img)):
+            #             if self.Q.full():
+            #                 time.sleep(2)
+            #             self.Q.put((orig_img[k], im_name[k], None, None, None, None, None))
+            #         continue
+            #     dets = dets.cpu()
+            #     im_dim_list = torch.index_select(im_dim_list,0, dets[:, 0].long())
+            #     scaling_factor = torch.min(self.det_inp_dim / im_dim_list, 1)[0].view(-1, 1)
+            #
+            #     # coordinate transfer
+            #     dets[:, [1, 3]] -= (self.det_inp_dim - scaling_factor * im_dim_list[:, 0].view(-1, 1)) / 2
+            #     dets[:, [2, 4]] -= (self.det_inp_dim - scaling_factor * im_dim_list[:, 1].view(-1, 1)) / 2
+            #
+            #
+            #     dets[:, 1:5] /= scaling_factor
+            #     for j in range(dets.shape[0]):
+            #         dets[j, [1, 3]] = torch.clamp(dets[j, [1, 3]], 0.0, im_dim_list[j, 0])
+            #         dets[j, [2, 4]] = torch.clamp(dets[j, [2, 4]], 0.0, im_dim_list[j, 1])
+            #     boxes = dets[:, 1:5]
+            #     scores = dets[:, 5:6]
 
             for k in range(len(orig_img)):
-                boxes_k = boxes[dets[:,0]==k]
-                if isinstance(boxes_k, int) or boxes_k.shape[0] == 0:
+                # 直接从标注文件获取框
+                boxes_k = self.getLabels(im_name[k], orig_img[k])  # shape [N, 5] -> cls,x1,y1,x2,y2
+
+                if boxes_k is None or boxes_k.shape[0] == 0:
                     if self.Q.full():
                         time.sleep(2)
                     self.Q.put((orig_img[k], im_name[k], None, None, None, None, None))
                     continue
+
+                # AlphaPose 后续流程仍然需要以下结构
+                # 注意：boxes_k[:,1:] 是框坐标，和 det 模型的输出一致
                 inps = torch.zeros(boxes_k.size(0), 3, opt.inputResH, opt.inputResW)
                 pt1 = torch.zeros(boxes_k.size(0), 2)
                 pt2 = torch.zeros(boxes_k.size(0), 2)
+
                 if self.Q.full():
                     time.sleep(2)
-                self.Q.put((orig_img[k], im_name[k], boxes_k, scores[dets[:,0]==k], inps, pt1, pt2))
+
+                # 这里 scores 你没有真实值，可以填1或忽略 cls
+                fake_scores = torch.ones((boxes_k.size(0), 1))
+
+                self.Q.put((
+                    orig_img[k],
+                    im_name[k],
+                    boxes_k[:, 1:],  # 只取坐标 x1,y1,x2,y2，符合 AlphaPose 格式
+                    fake_scores,
+                    inps, pt1, pt2
+                ))
 
     def read(self):
         # return next frame in the queue

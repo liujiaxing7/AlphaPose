@@ -112,6 +112,7 @@ def pose_nms(bboxes, bbox_scores, pose_preds, pose_scores):
             continue
 
         final_result.append({
+            'bbox': bboxes[pick[j]].tolist(),
             'keypoints': merge_pose - 0.3,
             'kp_score': merge_score,
             'proposal_score': torch.mean(merge_score) + bbox_scores_pick[j] + 1.25 * max(merge_score)
@@ -292,12 +293,13 @@ def write_json(all_results, outputpath, for_eval=False):
         for human in im_res['result']:
             keypoints = []
             result = {}
-            if for_eval:
-                result['image_id'] = int(im_name.split('/')[-1].split('.')[0].split('_')[-1])
-            else:
-                result['image_id'] = im_name.split('/')[-1]
+            # if for_eval:
+            #     result['image_id'] = int(im_name.split('/')[-1].split('.')[0].split('_')[-1])
+            # else:X
+            result['image_id'] = im_name#.split('/')[-1]
             result['category_id'] = 1
 
+            kp_box = human['bbox']
             kp_preds = human['keypoints']
             kp_scores = human['kp_score']
             pro_scores = human['proposal_score']
@@ -305,6 +307,8 @@ def write_json(all_results, outputpath, for_eval=False):
                 keypoints.append(float(kp_preds[n, 0]))
                 keypoints.append(float(kp_preds[n, 1]))
                 keypoints.append(float(kp_scores[n]))
+
+            result['box'] = [float(kp_box[0]), float(kp_box[1]), float(kp_box[2]), float(kp_box[3])]
             result['keypoints'] = keypoints
             result['score'] = float(pro_scores)
 

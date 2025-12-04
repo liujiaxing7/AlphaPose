@@ -1,3 +1,4 @@
+import cv2
 import torch
 from torch.autograd import Variable
 import torch.nn.functional as F
@@ -77,7 +78,7 @@ if __name__ == "__main__":
         with torch.no_grad():
             (inps, orig_img, im_name, boxes, scores, pt1, pt2) = det_processor.read()
             if boxes is None or boxes.nelement() == 0:
-                writer.save(None, None, None, None, None, orig_img, im_name.split('/')[-1])
+                writer.save(None, None, None, None, None, orig_img, im_name)
                 continue
 
             ckpt_time, det_time = getTime(start_time)
@@ -98,7 +99,7 @@ if __name__ == "__main__":
             ckpt_time, pose_time = getTime(ckpt_time)
             runtime_profile['pt'].append(pose_time)
             hm = hm.cpu()
-            writer.save(boxes, scores, hm, pt1, pt2, orig_img, im_name.split('/')[-1])
+            writer.save(boxes, scores, hm, pt1, pt2, orig_img, im_name)
 
             ckpt_time, post_time = getTime(ckpt_time)
             runtime_profile['pn'].append(post_time)
